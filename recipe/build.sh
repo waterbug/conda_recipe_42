@@ -2,7 +2,7 @@
 
 set -ex
 
-echo "=== Starting 42 build (iteration 14) ==="
+echo "=== Starting 42 build (iteration 15) ==="
 echo "PREFIX=${PREFIX}"
 echo "BUILD_PREFIX=${BUILD_PREFIX}"
 echo "CONDA_BUILD_SYSROOT=${CONDA_BUILD_SYSROOT:-<unset>}"
@@ -109,7 +109,8 @@ echo "=== Built 42 ==="
 ls -la 42
 ldd 42 | head -30
 
-# Install
+# Install. 42 stays the real ELF at ${PREFIX}/bin/42 so the recipe test: block
+# (`test -f`, `which 42`, `ldd`) keeps working; 42-run is the wrapper users run.
 install -D -m 755 42 ${PREFIX}/bin/42
 
 echo "=== Installing data files ==="
@@ -124,7 +125,8 @@ done
 # (Graphics Front End? TRUE) calls FileToString("./Kit/Shaders/SunVtx.glsl",..)
 # in LoadCamShaders() (Source/42gl.c); a missing file leaves ShaderText invalid
 # and the subsequent free() aborts with "free(): invalid pointer" / SIGABRT.
-# The 42-run wrapper cd's into share/42, so Kit/Shaders must live there too.
+# The 42-run wrapper makes Kit/Shaders the CWD-relative ./Kit/Shaders, so it
+# must live alongside the other data dirs in the run directory.
 # (Kit/Include and Kit/Source are build-time only, already handled below.)
 if [ -d Kit/Shaders ]; then
     mkdir -p ${PREFIX}/share/42/Kit
@@ -144,12 +146,57 @@ if [ -d Kit/Include ]; then
     cp -r Kit/Include/* ${PREFIX}/include/42/Kit/
 fi
 
+# iter 15: data-directory handling.
+#
+# Problem this fixes: 42 reads/writes its data files (InOut/, Model/, World/,
+# Kit/Shaders/, ...) RELATIVE TO THE CURRENT WORKING DIRECTORY. The iter-14
+# wrapper cd'd into ${CONDA_PREFIX}/share/42 and ran there, which (a) wrote sim
+# output back into the read-only conda install tree, and (b) broke entirely if
+# the user ran the bare `42` from an arbitrary directory ("cannot find
+# InOut/Inp_Sim.txt"), or cd'd into the 42 *source* tree (picks up the wrong,
+# build-polluted InOut/).
+#
+# iter-15 wrapper policy (chosen: run-in-place, else seed):
+#   1. If the CWD already looks like a 42 run directory (./InOut/Inp_Sim.txt
+#      present), run there as-is. Lets a user keep several independent working
+#      dirs and just `cd` into the one they want.
+#   2. Otherwise use a per-user, WRITABLE data home: $FORTY_TWO_HOME, default
+#      ~/42_home. Seed it ONCE from the packaged read-only template
+#      (${prefix}/share/42), using `cp -n` so a user's edited inputs or prior
+#      sim output are never clobbered on subsequent runs. Then cd there.
+#
+# The install prefix is resolved from the wrapper's own location (not
+# $CONDA_PREFIX) so it works whether or not the conda env is activated and
+# whether invoked via PATH or an absolute path.
 cat > ${PREFIX}/bin/42-run << 'EOF'
 #!/bin/bash
-# 42 must run from a directory containing its data files
-export FORTY_TWO_HOME="${CONDA_PREFIX}/share/42"
-cd "${FORTY_TWO_HOME}" || { echo "Error: cannot find 42 data directory"; exit 1; }
-exec ${CONDA_PREFIX}/bin/42 "$@"
+# 42 reads/writes its data files relative to the current working directory.
+# Pick a sane CWD, then exec the real 42 binary. See build.sh (iter 15) for the
+# rationale behind this policy.
+set -e
+
+self="$(readlink -f "${BASH_SOURCE[0]:-$0}")"
+prefix="$(cd "$(dirname "$self")/.." && pwd)"
+template="${prefix}/share/42"
+
+if [ -f "./InOut/Inp_Sim.txt" ]; then
+    : # CWD is already a 42 run directory -- use it as-is.
+else
+    FORTY_TWO_HOME="${FORTY_TWO_HOME:-$HOME/42_home}"
+    if [ ! -f "${FORTY_TWO_HOME}/InOut/Inp_Sim.txt" ]; then
+        echo "42-run: seeding data directory '${FORTY_TWO_HOME}' from '${template}'" >&2
+        mkdir -p "${FORTY_TWO_HOME}"
+        # -n: never overwrite files the user has edited or sim output already
+        # written. Copies contents (incl. dotfiles) of the packaged template.
+        cp -rn "${template}/." "${FORTY_TWO_HOME}/"
+    fi
+    cd "${FORTY_TWO_HOME}" || {
+        echo "42-run: cannot enter data directory '${FORTY_TWO_HOME}'" >&2
+        exit 1
+    }
+fi
+
+exec "${prefix}/bin/42" "$@"
 EOF
 chmod +x ${PREFIX}/bin/42-run
 

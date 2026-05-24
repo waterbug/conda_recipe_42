@@ -1,0 +1,101 @@
+# conda_recipe_42
+
+A [conda-build](https://docs.conda.io/projects/conda-build/) recipe that packages the
+[**42** spacecraft attitude & orbit dynamics simulator](https://github.com/ericstoneking/42)
+by Eric Stoneking (NASA GSFC) for Linux.
+
+This repo does **not** contain the upstream `42` C source — only the recipe
+(`meta.yaml`, `build.sh`) and the per-iteration build-script snapshots used during
+development. conda-build clones `42` from the upstream `master` branch at build time.
+
+## Status
+
+Linux-only (`skip: True  # [win]`). Builds against conda-forge with `gcc`/`gxx`. Headless
+sim and GUI both verified on iter-17 (build number 5). See [`CLAUDE.md`](CLAUDE.md) for the
+full architectural rationale and the iteration history.
+
+## Install
+
+Build the recipe locally, then install from the `local` channel:
+
+```bash
+conda build /absolute/path/to/recipe          # NOTE: absolute path; see CLAUDE.md
+conda create -n 42-sim -c local -c conda-forge 42
+conda activate 42-sim
+```
+
+(`conda build recipe/` with a relative path sometimes fails with a misleading
+`No valid recipes found` — use an absolute path.)
+
+## Running
+
+The package installs two entry points:
+
+| Command | What it does |
+| --- | --- |
+| `42`     | The real ELF. Must be invoked from a directory that contains `InOut/Inp_Sim.txt` (and the `Kit/`, `Model/`, `World/` data). Fails otherwise — 42 reads everything relative to CWD. |
+| `42-run` | Wrapper. Picks a sane CWD and execs `42`. Recommended for normal use. |
+
+`42-run` policy (see `recipe/build.sh` for the rationale):
+
+1. If your current directory already contains `InOut/Inp_Sim.txt`, run there as-is.
+   Lets you keep multiple independent working dirs.
+2. Otherwise use a per-user, writable data home: `$FORTY_TWO_HOME`
+   (default `~/42_home`), seeded **once** from the packaged read-only template
+   (`${CONDA_PREFIX}/share/42`) with `cp -n` so your edited inputs and prior sim
+   output are never clobbered on re-runs.
+
+Override the data home explicitly:
+
+```bash
+FORTY_TWO_HOME=/path/to/my/case 42-run
+```
+
+## What the recipe ships
+
+```
+${CONDA_PREFIX}/bin/42                     # the real ELF
+${CONDA_PREFIX}/bin/42-run                 # wrapper (above)
+${CONDA_PREFIX}/share/42/                  # InOut/, Demo/, Model/, World/, Docs/, Kit/Shaders/
+${CONDA_PREFIX}/include/42/                # public headers (Include/, Kit/Include/)
+```
+
+`Kit/Shaders/` is part of the runtime install, not just a build asset — `LoadCamShaders()`
+reads from `./Kit/Shaders/` and crashes the GUI at init if it's missing.
+
+## Troubleshooting
+
+- **`Error opening InOut/Inp_Sim.txt: No such file or directory`** — you ran the bare
+  `42` from a directory without `InOut/`. Use `42-run` instead, or `cd` into a 42
+  working dir first.
+- **GUI segfaults inside `glutBitmapCharacter` / `DrawCamHUD`** — you're on a build
+  older than iter-17. Rebuild from current `main`; iter-17 vendors the upstream
+  source fixes from [issue #188](https://github.com/ericstoneking/42/issues/188).
+- **`conda build recipe/` errors with "No valid recipes found"** — use an absolute
+  path (`conda build /abs/path/recipe`).
+
+## Repository layout
+
+- `recipe/` — the assembled current recipe (`meta.yaml`, `build.sh`, plus
+  `*.c.patched` source replacements applied at build time).
+- `<N>_build_sh_fixed.sh`, `<N>_meta_yaml_fixed.txt` — per-iteration snapshots,
+  kept as history. **Highest number = current**.
+- `CLAUDE.md` — engineering notes / iteration history for anyone (human or AI)
+  working on the recipe itself.
+- `non_working_stuff/`, `junk_home/` — historical scratch; ignore.
+
+## Upstream
+
+- **42 simulator:** https://github.com/ericstoneking/42
+- **Patches vendored from:** https://github.com/ericstoneking/42/issues/188
+  (`Source/42init.c` orphaned `%[\n]` scanf format; `Kit/Source/glkit.c` legacy
+  `glBitmap` path crashing on modern Mesa).
+
+## Maintainer
+
+`waterbug` (Stephen Waterbury)
+
+## License
+
+The recipe metadata is MIT (see `LICENSE`). The upstream `42` source it packages
+is in the public domain (US Government work, NASA Goddard).

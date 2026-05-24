@@ -2,7 +2,7 @@
 
 set -ex
 
-echo "=== Starting 42 build (iteration 15) ==="
+echo "=== Starting 42 build (iteration 17) ==="
 echo "PREFIX=${PREFIX}"
 echo "BUILD_PREFIX=${BUILD_PREFIX}"
 echo "CONDA_BUILD_SYSROOT=${CONDA_BUILD_SYSROOT:-<unset>}"
@@ -15,6 +15,39 @@ echo "=== Fixing nanosleep declaration ==="
 if ! grep -q "_POSIX_C_SOURCE" Source/42exec.c; then
     sed -i '1i#define _POSIX_C_SOURCE 200809L' Source/42exec.c
 fi
+
+# iter 17: apply upstream issue #188 patches.
+# https://github.com/ericstoneking/42/issues/188
+#
+# Without these the GUI SIGSEGVs on the first frame inside the host system
+# Mesa, called from glutBitmapCharacter -> DrawCamHUD (see iter-16 notes for
+# the full backtrace). iter-16's LIBGL_ALWAYS_SOFTWARE=1 workaround failed
+# because conda-forge's mesalib ships no DRI drivers / no llvmpipe, so Mesa
+# still falls back to the (incompatible) host libgallium-*.
+#
+# Two upstream-source replacements provided by @ex0atmospheric in issue #188:
+#   1. Source/42init.c   -- removes an orphaned "%[\n]" scanf format specifier
+#      in the orbit-spline parser. Missing &newline arg caused fscanf to write
+#      through a garbage pointer (latent heap corruption regardless of GUI).
+#   2. Kit/Source/glkit.c -- rewrites DrawBitmapString/DrawString8x11 to walk
+#      the Font8x11 bitmap data with GL_POINTS instead of glBitmap /
+#      glutBitmapCharacter. Bypasses the legacy GL path that crashes inside
+#      modern Mesa (25.x) on conda libc.
+#
+# These ride along in recipe/ as <name>.c.patched (full-file replacements, not
+# diffs) since they came from the upstream issue as drop-in replacements.
+# They live in recipe/ directly (not a subdir) because conda-build treats
+# subdirectories of the recipe dir as separate sub-recipes.
+echo "=== Applying issue-188 source patches from ${RECIPE_DIR} ==="
+for f in Source/42init.c Kit/Source/glkit.c; do
+    src="${RECIPE_DIR}/$(basename "$f").patched"
+    if [ ! -f "$src" ]; then
+        echo "ERROR: patched file missing: $src"
+        exit 1
+    fi
+    cp "$src" "$f"
+    echo "patched $f  ($(wc -c < "$f") bytes)"
+done
 
 # Fix 2: Honor the conda sysroot WITHOUT clobbering the Makefile's own CFLAGS.
 #
@@ -168,11 +201,16 @@ fi
 # The install prefix is resolved from the wrapper's own location (not
 # $CONDA_PREFIX) so it works whether or not the conda env is activated and
 # whether invoked via PATH or an absolute path.
+# iter-15 wrapper (data-home policy). iter-16's LIBGL_ALWAYS_SOFTWARE=1 hack
+# was removed in iter-17 -- it didn't work (conda mesalib ships no in-tree
+# llvmpipe to fall back to, so Mesa still loaded the crashing host driver),
+# and the real fix (issue-188 source patches, applied above) makes the
+# workaround unnecessary.
 cat > ${PREFIX}/bin/42-run << 'EOF'
 #!/bin/bash
 # 42 reads/writes its data files relative to the current working directory.
-# Pick a sane CWD, then exec the real 42 binary. See build.sh (iter 15) for the
-# rationale behind this policy.
+# Pick a sane CWD, then exec the real 42 binary. See build.sh (iter 15) for
+# the rationale behind this policy.
 set -e
 
 self="$(readlink -f "${BASH_SOURCE[0]:-$0}")"

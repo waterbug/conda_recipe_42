@@ -16,20 +16,36 @@ with conda-build against the upstream `42` source — the upstream C source is *
 - Files are **iterations**, not modules. `build.sh` and `meta.yaml` candidates are versioned by a
   numeric prefix (`8_build_sh_fixed.sh`, `9_build_sh_fixed.sh`, `8_meta_yaml_fixed.txt`, ...).
   **The highest-numbered file is the latest/most-complete attempt** — start there.
-- **Known-good recipe: `14_build_sh_fixed.sh` + `8_meta_yaml_fixed.txt`** (assembled in
-  `recipe/`, maintainer `waterbug`). Builds, packages, passes the recipe `test:` block,
-  `conda create -n test-42 -c local 42` resolves cleanly, the headless core sim runs to
-  completion, and the GUI no longer aborts at init. Iteration 14 = iteration 12 plus the one
-  real fix that mattered for the GUI: **install `Kit/Shaders/` into `${PREFIX}/share/42`**.
-  - Iteration 12 was the prior known-good (builds + headless sim only).
+- **Known-good recipe: `17_build_sh_fixed.sh` + `8_meta_yaml_fixed.txt`** (assembled in
+  `recipe/`, maintainer `waterbug`, build number 5). Builds, packages, passes the recipe `test:`
+  block, `conda create -n test-42 -c local 42` resolves cleanly, the headless core sim runs to
+  completion, and **the GUI now actually runs on a real display** (verified: gets past
+  `Done Initializing Cam Window` into the sim render loop without SIGSEGV). Iteration 17 = 15
+  plus the real upstream-source fix from
+  [issue #188](https://github.com/ericstoneking/42/issues/188): vendored, drop-in replacements
+  for `Source/42init.c` (orphaned `%[\n]` scanf format → fscanf wrote through a garbage
+  pointer; latent heap corruption) and `Kit/Source/glkit.c` (`DrawBitmapString`/`DrawString8x11`
+  rewritten to walk the `Font8x11` bitmap with `GL_POINTS`, bypassing the legacy
+  `glBitmap`/`glutBitmapCharacter` path that crashes inside modern Mesa 25.x). These ship in
+  `recipe/` as `42init.c.patched` / `glkit.c.patched` and are `cp`'d over upstream sources in
+  `build.sh` right after the nanosleep fix.
+  - Iteration 14 was the prior known-good for headless; GUI was only-sometimes-broken before
+    iter-17 made it reliable on a real display.
+  - Iteration 15 added the `42-run` wrapper with a per-user writable data home
+    (`$FORTY_TWO_HOME`, default `~/42_home`), seeded once from `${prefix}/share/42` with `cp -n`.
+    Bare `42` still needs to be run from a CWD containing `InOut/Inp_Sim.txt`.
+  - Iteration 16 was a *dead end*: tried setting `LIBGL_ALWAYS_SOFTWARE=1` in the wrapper to
+    dodge the host-libgallium crash. Doesn't work — conda-forge `mesalib` ships **no DRI
+    drivers / no llvmpipe / no swrast / no glvnd vendor configs**, so the env-var has nothing
+    in-tree to fall back to and Mesa still loads the (crashing) host driver. iter-17 removed
+    this knob; the issue-188 source patches make it unnecessary.
   - Iterations 9–13 are failed/abandoned attempts; **do not start from them**. In particular,
     iters 13's GL-symlink / single-provider / libglvnd-double-load theory was a *dead end* —
     the GUI crash was never a GL-linkage problem.
-  - **GUI caveat:** the GUI cannot be fully validated headlessly here. Under `xvfb-run` it now
-    runs the render loop but then SIGSEGVs inside the *host* system Mesa
-    (`/lib/x86_64-linux-gnu/libgallium-*`) via legacy `glutBitmapCharacter()`. That is an
-    environment artifact (no `libgallium` in conda `mesalib` to override the host driver),
-    **not a recipe defect**; validate the full GUI on a machine with a real display/GPU.
+- `recipe/*.c.patched` are full-file replacements applied in `build.sh` (not unified diffs).
+  They live in `recipe/` directly, **not in a subdirectory** — conda-build interprets
+  subdirectories of the recipe dir as separate sub-recipes and bails with `No valid recipes
+  found`. Naming convention is `<basename>.patched` so the original tree path is recoverable.
 - `*.md` files are debugging narratives documenting a specific failure and its fix (e.g.
   `fix_for_42_nanosleep_bug.md`, `conda-42-fixed-prefix.md`). They contain multiple alternative
   approaches; treat them as history, not as the current answer.
@@ -45,9 +61,14 @@ There is no local build, lint, or test harness in this directory. Validation mea
 conda-build with the candidate recipe, e.g.:
 
 ```bash
-conda build <recipe-dir>          # recipe-dir contains the chosen meta.yaml + build.sh
+conda build /abs/path/to/recipe   # USE AN ABSOLUTE PATH (see quirk below)
 conda create -n test-42 42        # smoke test the produced package
 ```
+
+**Conda-build quirk:** `conda build recipe/` (relative path) sometimes fails with
+`ValueError: No valid recipes found for input: ['recipe/']` even when `conda render recipe/`
+parses the same dir cleanly. Workaround: pass an absolute path to `conda build`. Reproduced
+during iter-17 work; cause not isolated.
 
 The recipe's own `test:` block only checks `test -f $PREFIX/bin/42`, `which 42`, and `ldd` of the
 binary (full GUI test needs an X display and is intentionally skipped).
@@ -88,12 +109,28 @@ build environment. Every iteration of `build.sh` is layering fixes for the same 
    (SIGABRT) the moment the GUI starts; the headless sim is unaffected. The install step
    therefore MUST also copy **`Kit/Shaders/`** into `${PREFIX}/share/42`. (Only `./Kit/Shaders/`
    is referenced at runtime; `Kit/Include`/`Kit/Source` are build-time only.)
+6. **Upstream GUI bugs surfacing under modern Mesa (iter 17, upstream issue #188).**
+   After iter-14, the GUI still SIGSEGV'd on the first frame inside
+   `/lib/x86_64-linux-gnu/libgallium-*` called from `glutBitmapCharacter` →
+   `DrawBitmapString` → `DrawCamHUD`. Two upstream source bugs were the root cause:
+   `Source/42init.c` has an orphaned `%[\n]` scanf format with no matching arg, causing
+   `fscanf` to write through a garbage pointer (latent heap corruption, fires regardless of
+   GUI), and `Kit/Source/glkit.c::DrawBitmapString`/`DrawString8x11` use the legacy
+   `glBitmap` / `glutBitmapCharacter` path which crashes inside modern Mesa 25.x. The fix is
+   *not* a Makefile patch — it requires replacing the C source files. `build.sh` `cp`s the
+   patched files from `${RECIPE_DIR}/{42init,glkit}.c.patched` over the upstream sources
+   after the nanosleep fix. **Do not try to fix this with `LIBGL_ALWAYS_SOFTWARE=1` or
+   other env-var workarounds** — iter-16 attempted that and it was a dead end (conda-forge
+   `mesalib` ships no DRI drivers, so there's no software-GL fallback to land on; the host
+   driver still gets loaded).
 
 Install step: `install` the `42` binary to `${PREFIX}/bin`, copy data dirs
 (`InOut Demo Model World Docs` **and `Kit/Shaders`**) to `${PREFIX}/share/42`, copy headers to
-`${PREFIX}/include/42`, and generate a `42-run` wrapper that `cd`s into the data dir
-(42 must run from a directory containing its `InOut` *and* `Kit/Shaders` data) before
-`exec`-ing the real binary.
+`${PREFIX}/include/42`, and generate a `42-run` wrapper (iter 15) that picks a sane CWD:
+either the user's current dir (if it already contains `InOut/Inp_Sim.txt`), or a per-user
+writable data home (`$FORTY_TWO_HOME`, default `~/42_home`) seeded once with `cp -n` from
+`${prefix}/share/42`. The wrapper then `exec`s the real binary. The bare `42` ELF stays at
+`${PREFIX}/bin/42` so the recipe `test:` block keeps working.
 
 `meta.yaml` correspondingly pins the full X11 + Mesa/GLX stack in `host`/`run`
 (`freeglut`, `libglu`, `libglvnd`, `mesalib`, `libglx`, `xorg-libx*`, `xorg-libxxf86vm`);
@@ -108,10 +145,13 @@ from memory — the upstream `Makefile` has changed over time (e.g. it now ships
 GL link line itself), so assumptions from older `*.md` notes may be stale.
 
 To diagnose a *runtime* crash, get a real backtrace instead of theorizing. There is no system
-`gdb`; install it into the test env (`conda install -n test-42 gdb`), and for the GUI run under
-a virtual display: `cd $PREFIX/share/42 && xvfb-run -a conda run -n test-42 gdb -batch -ex run
--ex bt --args 42`. The iter-14 fix came directly from the backtrace pointing at
-`LoadCamShaders` → `free()`; the four prior speculative GL iterations did not. Distinguish a
-package defect from an environment artifact by reading *which library* faults: a fault in
-`./Source/*.c` or a missing `./Kit/...` asset is ours to fix; a fault inside the host
-`/lib/x86_64-linux-gnu/libgallium-*` (system Mesa under Xvfb) is not.
+`gdb`; install it into the test env (`conda install -n test-42 gdb`), and on a real display run
+`cd ~/42_home && conda run -n test-42 gdb -batch -ex run -ex "bt 40" --args 42` (under
+`xvfb-run` if no display). The iter-14 and iter-17 fixes both came directly from gdb
+backtraces; the four+ prior speculative GL iterations did not. Distinguish a package defect
+from an environment artifact by reading *which library* faults: a fault in `./Source/*.c` or a
+missing `./Kit/...` asset is ours to fix; a fault inside `/lib/.../libgallium-*` called from a
+named upstream `./Source/*.c` or `./Kit/Source/*.c` frame is *also* ours to fix — the host
+driver is the proximate cause but the trigger is upstream's legacy-GL or scanf bug (see iter-17
+/ upstream issue #188). A host-Mesa fault with **no** upstream-source frame above it is the one
+that's an environment artifact.

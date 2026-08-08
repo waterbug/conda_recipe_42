@@ -25,21 +25,47 @@ fi
 # because conda-forge's mesalib ships no DRI drivers / no llvmpipe, so Mesa
 # still falls back to the (incompatible) host libgallium-*.
 #
-# Two upstream-source replacements provided by @ex0atmospheric in issue #188:
-#   1. Source/42init.c   -- removes an orphaned "%[\n]" scanf format specifier
-#      in the orbit-spline parser. Missing &newline arg caused fscanf to write
-#      through a garbage pointer (latent heap corruption regardless of GUI).
-#   2. Kit/Source/glkit.c -- rewrites DrawBitmapString/DrawString8x11 to walk
-#      the Font8x11 bitmap data with GL_POINTS instead of glBitmap /
-#      glutBitmapCharacter. Bypasses the legacy GL path that crashes inside
-#      modern Mesa (25.x) on conda libc.
+# Two upstream-source replacements were provided by @ex0atmospheric in issue
+# #188. Only ONE is still applied:
 #
-# These ride along in recipe/ as <name>.c.patched (full-file replacements, not
-# diffs) since they came from the upstream issue as drop-in replacements.
-# They live in recipe/ directly (not a subdir) because conda-build treats
+#   1. Source/42init.c -- DROPPED 2026-08-08, obsolete.  It removed an orphaned
+#      "%[\n]" scanf format specifier in the orbit-spline parser, whose missing
+#      &newline arg made fscanf write through a garbage pointer.  Upstream has
+#      since replaced fscanf with its own ScanLine() helper throughout that file
+#      (179c5a8/0f4749f, 2026-07-20): current 42init.c contains *zero* fscanf
+#      calls and zero "%[\n]", so the bug cannot occur.  Continuing to drop a
+#      May snapshot on top of it silently reverted that refactor -- a 1121-line
+#      difference -- along with everything else upstream had done to the file.
+#      See the assertion below, which shouts if upstream ever reintroduces
+#      fscanf there.
+#
+#   2. Kit/Source/glkit.c -- STILL REQUIRED.  Rewrites
+#      DrawBitmapString/DrawString8x11 to walk the Font8x11 bitmap data with
+#      GL_POINTS instead of glBitmap / glutBitmapCharacter, bypassing the
+#      legacy GL path that crashes inside modern Mesa on conda libc.  Upstream
+#      has NOT adopted this: current glkit.c still calls glutBitmapCharacter
+#      and glBitmap in those functions.
+#
+# This rides along in recipe/ as <name>.c.patched (a full-file replacement, not
+# a diff) since it came from the upstream issue as a drop-in replacement.
+# It lives in recipe/ directly (not a subdir) because conda-build treats
 # subdirectories of the recipe dir as separate sub-recipes.
+#
+# NOTE on full-file replacements generally: they are silent when upstream moves
+# underneath them.  That is exactly what happened to the 42init.c one.  If a
+# third patch is ever needed, prefer a real diff so a conflict is loud.
+echo "=== Checking whether the dropped 42init.c patch is still unnecessary ==="
+if grep -q 'fscanf' Source/42init.c; then
+    echo "WARNING: upstream Source/42init.c contains fscanf again."
+    echo "         The issue-188 orphaned-%[\\n] bug may have returned; see"
+    echo "         https://github.com/ericstoneking/42/issues/188"
+    grep -n 'fscanf' Source/42init.c | head
+else
+    echo "OK: no fscanf in Source/42init.c (upstream ScanLine refactor intact)"
+fi
+
 echo "=== Applying issue-188 source patches from ${RECIPE_DIR} ==="
-for f in Source/42init.c Kit/Source/glkit.c; do
+for f in Kit/Source/glkit.c; do
     src="${RECIPE_DIR}/$(basename "$f").patched"
     if [ ! -f "$src" ]; then
         echo "ERROR: patched file missing: $src"

@@ -11,8 +11,15 @@ development. conda-build clones `42` from the upstream `master` branch at build 
 ## Status
 
 Linux-only (`skip: True  # [win]`). Builds against conda-forge with `gcc`/`gxx`. Headless
-sim and GUI both verified on iter-17 (build number 5). See [`CLAUDE.md`](CLAUDE.md) for the
+sim and GUI both verified on iter-18 (build number 7). See [`CLAUDE.md`](CLAUDE.md) for the
 full architectural rationale and the iteration history.
+
+**2026-08-08:** the recipe had stopped building, with no change on our side — conda-forge
+split the GL stack into runtime and `-devel` packages, and `mesalib` became a metapackage
+shipping no files, so `GL/gl.h` vanished from the build environment. Fixed by adding
+`libgl-devel`, `libglx-devel` and `libopengl-devel` to `host:`. The now-obsolete
+`42init.c` source patch was dropped at the same time (upstream removed `fscanf` from that
+file entirely). See iteration 18 in `CLAUDE.md`.
 
 ## Install
 
@@ -69,15 +76,22 @@ reads from `./Kit/Shaders/` and crashes the GUI at init if it's missing.
   `42` from a directory without `InOut/`. Use `42-run` instead, or `cd` into a 42
   working dir first.
 - **GUI segfaults inside `glutBitmapCharacter` / `DrawCamHUD`** — you're on a build
-  older than iter-17. Rebuild from current `main`; iter-17 vendors the upstream
-  source fixes from [issue #188](https://github.com/ericstoneking/42/issues/188).
+  older than iter-17. Rebuild from current `main`; the recipe vendors the `glkit.c` fix
+  from [issue #188](https://github.com/ericstoneking/42/issues/188). (The companion
+  `42init.c` fix from that issue was dropped in iter-18 — upstream has since replaced
+  `fscanf` with `ScanLine` throughout that file, so the bug it addressed no longer
+  exists.)
+
+- **`fatal error: GL/gl.h: No such file or directory`** — your `host:` is missing
+  `libgl-devel`. conda-forge moved the GL headers and the unversioned `lib*.so` link
+  symlinks out of the runtime packages; `mesalib` alone is no longer enough.
 - **`conda build recipe/` errors with "No valid recipes found"** — use an absolute
   path (`conda build /abs/path/recipe`).
 
 ## Repository layout
 
 - `recipe/` — the assembled current recipe (`meta.yaml`, `build.sh`, plus
-  `*.c.patched` source replacements applied at build time).
+  `glkit.c.patched`, applied at build time).
 - `<N>_build_sh_fixed.sh`, `<N>_meta_yaml_fixed.txt` — per-iteration snapshots,
   kept as history. **Highest number = current**.
 - `CLAUDE.md` — engineering notes / iteration history for anyone (human or AI)

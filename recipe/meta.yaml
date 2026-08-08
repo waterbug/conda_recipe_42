@@ -10,7 +10,7 @@ source:
   git_rev: master
 
 build:
-  number: 5
+  number: 7
   skip: True  # [win]
 
 requirements:
@@ -22,12 +22,25 @@ requirements:
 
   host:
     # OpenGL/Graphics dependencies
+    #
+    # NOTE [2026-08-08]: the "-devel" packages are what supply the *headers*
+    # and the unversioned "lib*.so" link-time symlinks.  conda-forge split the
+    # GL stack into runtime and devel packages, and the runtime ones this
+    # recipe used to rely on no longer carry either:  mesalib is now a pure
+    # metapackage shipping zero files, and libgl/libglx/libopengl ship only
+    # their runtime sonames.  Without libgl-devel there is no GL/gl.h, and the
+    # build dies in freeglut's own "#include <GL/gl.h>".  That is what broke a
+    # recipe which had built cleanly three months earlier without any change
+    # on our side.
     - freeglut                 # [linux]
     - glfw                     
     - libglu                   # [linux]
     - libglvnd                 # [linux]  # GL vendor dispatch
-    - mesalib >=21.0           # [linux]  # Provides libGL
-    - libglx                   # [linux]  # GLX support - CRITICAL
+    - mesalib >=21.0           # [linux]  # metapackage; pulls the Mesa runtime
+    - libgl-devel              # [linux]  # GL/gl.h + libGL.so   - CRITICAL
+    - libglx-devel             # [linux]  # libGLX.so            - CRITICAL
+    - libopengl-devel          # [linux]  # libOpenGL.so
+    - libglx                   # [linux]  # GLX runtime
     - xorg-libx11              # [linux]
     - xorg-libxext             # [linux]
     - xorg-libxrender          # [linux]

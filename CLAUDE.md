@@ -16,8 +16,8 @@ with conda-build against the upstream `42` source — the upstream C source is *
 - Files are **iterations**, not modules. `build.sh` and `meta.yaml` candidates are versioned by a
   numeric prefix (`8_build_sh_fixed.sh`, `9_build_sh_fixed.sh`, `8_meta_yaml_fixed.txt`, ...).
   **The highest-numbered file is the latest/most-complete attempt** — start there.
-- **Known-good recipe: `17_build_sh_fixed.sh` + `8_meta_yaml_fixed.txt`** (assembled in
-  `recipe/`, maintainer `waterbug`, build number 5). Builds, packages, passes the recipe `test:`
+- **Known-good recipe: `18_build_sh_fixed.sh` + `18_meta_yaml_fixed.txt`** (assembled in
+  `recipe/`, maintainer `waterbug`, build number 7). Builds, packages, passes the recipe `test:`
   block, `conda create -n test-42 -c local 42` resolves cleanly, the headless core sim runs to
   completion, and **the GUI now actually runs on a real display** (verified: gets past
   `Done Initializing Cam Window` into the sim render loop without SIGSEGV). Iteration 17 = 15
@@ -155,3 +155,93 @@ named upstream `./Source/*.c` or `./Kit/Source/*.c` frame is *also* ours to fix 
 driver is the proximate cause but the trigger is upstream's legacy-GL or scanf bug (see iter-17
 / upstream issue #188). A host-Mesa fault with **no** upstream-source frame above it is the one
 that's an environment artifact.
+
+
+## Iteration 18 (2026-08-08): repairing a recipe that had stopped building
+
+The recipe built cleanly in May and failed in August with **no change on our side**.
+Two independent causes, only one of which was the actual failure.
+
+### 1. THE FAILURE: conda-forge split the GL packages into runtime and `-devel`
+
+```
+freeglut_std.h:143:13: fatal error: GL/gl.h: No such file or directory
+```
+
+`mesalib` is now a **pure metapackage that ships zero files**; `libgl`, `libglx` and
+`libopengl` ship only their runtime sonames. The headers *and* the unversioned
+`lib*.so` link-time symlinks moved to separate packages:
+
+| package | provides |
+|---|---|
+| `libgl-devel` | `include/GL/gl.h`, `lib/libGL.so`, `gl.pc` |
+| `libglx-devel` | `lib/libGLX.so`, `glx.pc` |
+| `libopengl-devel` | `lib/libOpenGL.so`, `opengl.pc` |
+| `libglvnd-devel` | `include/glvnd/*.h`, `lib/libGLdispatch.so` |
+
+`host:` pinned the runtime packages, so the build env silently lost `GL/gl.h`. 42 itself
+only includes `<GL/glut.h>` and `<GL/glu.h>`; the break comes through **freeglut's own**
+`#include <GL/gl.h>`. `glu.h` was still satisfied by `libglu`, which is why only `gl.h`
+was missing.
+
+**Fix:** added `libgl-devel`, `libglx-devel`, `libopengl-devel` to `host:`.
+
+**Consequence for Fix 3 in `build.sh` (the `link_if_missing` block):** it is now a no-op.
+The iter-18 build log shows it created **zero** symlinks and all six libraries verified
+`OK` straight from the devel packages. It is left in place as a harmless fallback, but
+the devel packages are the real mechanism now — do not conclude from its presence that
+the symlinks are hand-made.
+
+### 2. LATENT: the `42init.c` full-file patch had gone stale — DROPPED
+
+Not the cause of the failure (the build reached the GL error with it applied), but it
+was silently reverting upstream work.
+
+Upstream replaced `fscanf` with its own `ScanLine()` helper throughout `Source/42init.c`
+(179c5a8 / 0f4749f, 2026-07-20). Current upstream calls `ScanLine` **450 times** and has
+**zero** `fscanf` calls; the recipe's May snapshot has exactly the reverse. Copying the
+snapshot over it reverted that refactor — a **1121-line** difference — and everything
+else upstream had done to the file.
+
+And the patch was **obsolete**: it existed to remove an orphaned `%[\n]` scanf format
+whose missing `&newline` argument made `fscanf` write through a garbage pointer. With no
+`fscanf` left in the file, the bug cannot occur.
+
+**Fix:** dropped the patch, deleted `recipe/42init.c.patched`, and added a build-time
+check that shouts if `fscanf` ever reappears in that file.
+
+**`Kit/Source/glkit.c` is still required** and is unchanged. Upstream has *not* adopted
+it: current `glkit.c` still calls `glutBitmapCharacter` (line 40) and `glBitmap`
+throughout the `DrawBitmapString`/`DrawString8x11` paths. The snapshot post-dates
+upstream's last change to that file and its diff is confined to those functions.
+
+### Generalisable lesson
+
+**Full-file replacements are silent when upstream moves underneath them.** A `.patched`
+whole-file copy always applies cleanly, so nothing ever tells you it has gone stale — it
+just quietly reverts whatever changed. A real diff would have conflicted loudly in July.
+If a third patch is ever needed, prefer a diff.
+
+### Verification performed
+
+- `conda build` succeeds; package `42-1.0.0-h3fd9d12_7.conda`.
+- Recipe `test:` block passes (it only checks `test -f`, `which`, `ldd` — weak).
+- **Headless sim run to completion**: seeded a working dir from
+  `${PREFIX}/share/42`, set `Graphics Front End? FALSE`, ran to `100% Complete at Time =
+  10000.000`, exit 0, output `.42` files written.
+- **GUI smoke test on an isolated Xvfb display** (`:77`/`:78`, so nothing appeared on the
+  user's desktop): ran to the time cap without segfault, abort or `invalid pointer`, and
+  **regenerated `InOut/PosN.42`** — proving the sim loop advanced with the GUI up rather
+  than hanging at init.
+  *Caveat:* Xvfb gives software GL (llvmpipe). The original iter-16/17 crash was inside
+  the **host** Mesa driver, so this proves the build and the glkit patch are sound but is
+  not a substitute for running the GUI on real hardware.
+
+### Still open
+
+- **`git_rev: master` is unpinned**, and `version: 1.0.0` is hardcoded and unrelated to
+  what is actually built. Every build is "1.0.0" whatever upstream commit it contains, so
+  an installed package cannot be traced to a source revision. Upstream publishes **no
+  tags** (`git tag` is empty), so there is no natural version to adopt. This is the
+  structural reason a working recipe can break with no local change — worth a decision,
+  not fixed here.

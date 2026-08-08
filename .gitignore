@@ -1,3 +1,7 @@
 junk_home/
 non_working_stuff/
 *.conda
+
+# vim swap files
+*.swp
+*.swo

@@ -243,15 +243,29 @@ If a third patch is ever needed, prefer a diff.
   the **host** Mesa driver, so this proves the build and the glkit patch are sound but is
   not a substitute for running the GUI on real hardware.
 
-### Still open
+### Versioning and source pinning
 
-- ~~`git_rev: master` is unpinned and `version: 1.0.0` is meaningless~~ — **RESOLVED
-  (author's decision, 2026-08-08).** `git_rev` is now pinned to a full commit hash and
-  the version is that commit's **date** (`2026.07.24`). Upstream publishes no tags, so a
-  date is the only honest key. The two must be bumped together: a date version on an
-  unpinned rev would quietly start describing source it no longer contains — the same
-  silent-staleness failure as the 42init.c patch, one level up.
+**`git_rev` is pinned to a full commit hash, and `version` is that commit's date**
+(currently `f5988756…` / `2026.07.24`). Bump the two together and reset `build/number`;
+`recipe/meta.yaml` carries the procedure.
 
-  Note conda-build *can* supply `GIT_FULL_HASH` at render time (verified: it renders the
-  real HEAD), but **not** a commit date, and `GIT_DESCRIBE_TAG` is unavailable without
-  tags. So a truthful date version requires pinning; it cannot be derived.
+Why a date: upstream publishes **no tags and no releases** (`git tag` is empty), so there
+is nothing else to key a version to. The previous hardcoded `1.0.0` said nothing about
+what was inside — every build was `1.0.0` whatever commit it contained, so an installed
+package could not be traced to a revision.
+
+Why pinned: a date version on an unpinned rev would quietly start describing source it no
+longer contains — the same silent-staleness that let a stale full-file patch revert
+upstream's `42init.c` refactor for weeks (iteration 18 above). Pinning is also what makes
+a green build stay green: with `git_rev: master` the recipe can break with no local
+change at all.
+
+And it cannot be automated away. conda-build *does* expose `GIT_FULL_HASH` in meta.yaml
+Jinja at render time (verified — it renders the real HEAD), but **not** a commit date, and
+`GIT_DESCRIBE_TAG` is unavailable without upstream tags. So a truthful date version
+requires the pin; it cannot be derived from the source.
+
+Version ordering was checked against conda's own `VersionOrder`: `1.0.0 < 2026.07.24`, so
+existing installs see an upgrade rather than a downgrade, and dates sort correctly across
+month and year boundaries (`2026.07.24` and `2026.7.24` compare equal, so leading zeros
+are cosmetic).

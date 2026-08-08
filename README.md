@@ -5,13 +5,18 @@ A [conda-build](https://docs.conda.io/projects/conda-build/) recipe that package
 by Eric Stoneking (NASA GSFC) for Linux.
 
 This repo does **not** contain the upstream `42` C source — only the recipe
-(`meta.yaml`, `build.sh`) and the per-iteration build-script snapshots used during
-development. conda-build clones `42` from the upstream `master` branch at build time.
+(`meta.yaml`, `build.sh`). conda-build clones `42` from upstream at build time, from a
+**pinned commit**.
 
 ## Status
 
 Linux-only (`skip: True  # [win]`). Builds against conda-forge with `gcc`/`gxx`. Headless
-sim and GUI both verified on iter-18 (build number 7). See [`CLAUDE.md`](CLAUDE.md) for the
+sim and GUI both verified on iter-18. Current package: **`42-2026.07.24`**, build 0.
+
+**Versioning:** upstream publishes no tags or releases, so the package version is the
+**commit date of the pinned `git_rev`** (`2026.07.24`). To move to newer upstream source,
+bump `git_rev` and the version *together* and reset the build number — see the comments
+in `recipe/meta.yaml`. See [`CLAUDE.md`](CLAUDE.md) for the
 full architectural rationale and the iteration history.
 
 **2026-08-08:** the recipe had stopped building, with no change on our side — conda-forge
@@ -90,12 +95,14 @@ reads from `./Kit/Shaders/` and crashes the GUI at init if it's missing.
 
 ## Repository layout
 
-- `recipe/` — the assembled current recipe (`meta.yaml`, `build.sh`, plus
-  `glkit.c.patched`, applied at build time).
-- `<N>_build_sh_fixed.sh`, `<N>_meta_yaml_fixed.txt` — per-iteration snapshots,
-  kept as history. **Highest number = current**.
+- `recipe/` — **the recipe** (`meta.yaml`, `build.sh`, plus `glkit.c.patched`, applied at
+  build time). This is the single source of truth; edit these files directly.
 - `CLAUDE.md` — engineering notes / iteration history for anyone (human or AI)
   working on the recipe itself.
+
+  (Numbered per-iteration snapshots `<N>_build_sh_fixed.sh` were removed 2026-08-08 —
+  they duplicated git and invited editing a snapshot rather than the live recipe. They
+  remain in git history.)
 - `non_working_stuff/`, `junk_home/` — historical scratch; ignore.
 
 ## Upstream

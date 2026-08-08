@@ -13,11 +13,17 @@ with conda-build against the upstream `42` source — the upstream C source is *
 
 ## Layout and file conventions
 
-- Files are **iterations**, not modules. `build.sh` and `meta.yaml` candidates are versioned by a
-  numeric prefix (`8_build_sh_fixed.sh`, `9_build_sh_fixed.sh`, `8_meta_yaml_fixed.txt`, ...).
-  **The highest-numbered file is the latest/most-complete attempt** — start there.
-- **Known-good recipe: `18_build_sh_fixed.sh` + `18_meta_yaml_fixed.txt`** (assembled in
-  `recipe/`, maintainer `waterbug`, build number 7). Builds, packages, passes the recipe `test:`
+- **`recipe/` is the single source of truth.** Edit `recipe/build.sh` and
+  `recipe/meta.yaml` directly; git tracks their history.
+- *Historical note:* this directory used to carry numbered per-iteration snapshots
+  (`8_build_sh_fixed.sh` … `18_build_sh_fixed.sh`, `*_meta_yaml_fixed.txt`) under a
+  "highest number = current" convention. **Removed 2026-08-08.** They duplicated git for
+  iterations 14+, and their real content — *why* each iteration did what it did, including
+  the dead ends — is the narrative below, which is the part worth keeping. The convention
+  was also a trap: it invited editing a snapshot rather than the file that actually builds.
+  All of them remain in git history (`git show 3361acb:13_build_sh_fixed.sh`).
+- **Known-good recipe: `recipe/` as committed** (maintainer `waterbug`, version
+  `2026.07.24`, build number 0). Builds, packages, passes the recipe `test:`
   block, `conda create -n test-42 -c local 42` resolves cleanly, the headless core sim runs to
   completion, and **the GUI now actually runs on a real display** (verified: gets past
   `Done Initializing Cam Window` into the sim render loop without SIGSEGV). Iteration 17 = 15
@@ -239,9 +245,13 @@ If a third patch is ever needed, prefer a diff.
 
 ### Still open
 
-- **`git_rev: master` is unpinned**, and `version: 1.0.0` is hardcoded and unrelated to
-  what is actually built. Every build is "1.0.0" whatever upstream commit it contains, so
-  an installed package cannot be traced to a source revision. Upstream publishes **no
-  tags** (`git tag` is empty), so there is no natural version to adopt. This is the
-  structural reason a working recipe can break with no local change — worth a decision,
-  not fixed here.
+- ~~`git_rev: master` is unpinned and `version: 1.0.0` is meaningless~~ — **RESOLVED
+  (author's decision, 2026-08-08).** `git_rev` is now pinned to a full commit hash and
+  the version is that commit's **date** (`2026.07.24`). Upstream publishes no tags, so a
+  date is the only honest key. The two must be bumped together: a date version on an
+  unpinned rev would quietly start describing source it no longer contains — the same
+  silent-staleness failure as the 42init.c patch, one level up.
+
+  Note conda-build *can* supply `GIT_FULL_HASH` at render time (verified: it renders the
+  real HEAD), but **not** a commit date, and `GIT_DESCRIBE_TAG` is unavailable without
+  tags. So a truthful date version requires pinning; it cannot be derived.

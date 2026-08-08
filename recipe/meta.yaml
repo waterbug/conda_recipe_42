@@ -1,5 +1,10 @@
 {% set name = "42" %}
-{% set version = "1.0.0" %}
+{# Version is the *commit date* of the pinned git_rev below, not an upstream
+   release number -- upstream publishes no tags or releases at all (`git tag`
+   is empty), so there is nothing else to key a version to.  Bump the two
+   together, never one alone: a date version on an unpinned rev would quietly
+   start describing source it no longer contains. #}
+{% set version = "2026.07.24" %}
 
 package:
   name: {{ name|lower }}
@@ -7,10 +12,20 @@ package:
 
 source:
   git_url: https://github.com/ericstoneking/42.git
-  git_rev: master
+  # PINNED [2026-08-08].  This was `master`, which is why a recipe that built
+  # in May failed in August: upstream refactored Source/42init.c underneath a
+  # full-file patch that still applied cleanly and silently reverted it.  An
+  # unpinned rev also makes the package untraceable -- every build was
+  # "1.0.0" whatever source it contained.
+  #
+  # To update: pick the new commit, set git_rev to its full hash, set the
+  # version above to its commit date (git show -s --format=%cd --date=short),
+  # reset build/number to 0, and re-check the glkit.c patch still applies to
+  # the functions it targets (see build.sh).
+  git_rev: f5988756b7b316d36a0cc00b78213ea3a06d879a  # 2026-07-24 "Bug fixes in orbkit.c"
 
 build:
-  number: 7
+  number: 0
   skip: True  # [win]
 
 requirements:
